@@ -2,6 +2,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -75,11 +76,13 @@ func (s *Server) Handler() http.Handler {
 	authed("PUT /api/backup", s.handlePutBackup)
 	authed("POST /api/backup/run", s.handleRunBackup)
 
+	s.pagesRoutes(open, authed)
+
 	authed("GET /asset/{world}/{path...}", s.handleAsset)
 	open("/api/", func(w http.ResponseWriter, r *http.Request) { writeError(w, http.StatusNotFound, "No such API route.") })
 	open("/", s.handleWebUI)
 
-	return s.secure(mux)
+	return s.secure(withGzip(mux))
 }
 
 // ── Middleware ───────────────────────────────────────────────────────────────
@@ -551,7 +554,13 @@ func (s *Server) handleAsset(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	// Uploaded SVGs are untrusted: never let one run script on this site.
 	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
-	h.Set("Cache-Control", "private, no-cache")
+	if r.URL.Query().Get("v") != "" {
+		// Versioned links (map thumbnails carry ?v=thumbAt) change whenever
+		// the file does, so the browser can keep them without asking again.
+		h.Set("Cache-Control", "private, max-age=31536000, immutable")
+	} else {
+		h.Set("Cache-Control", "private, no-cache")
+	}
 
 	if strings.HasSuffix(full, ".img") {
 		b, err := os.ReadFile(full)
@@ -561,7 +570,12 @@ func (s *Server) handleAsset(w http.ResponseWriter, r *http.Request) {
 		}
 		if mime, data, ok := parseDataURL(string(b)); ok {
 			h.Set("Content-Type", mime)
-			w.Write(data)
+			// Last-Modified lets a revisit get a 304 instead of the whole image.
+			var mod time.Time
+			if fi, err := os.Stat(full); err == nil {
+				mod = fi.ModTime()
+			}
+			http.ServeContent(w, r, "", mod, bytes.NewReader(data))
 			return
 		}
 	}

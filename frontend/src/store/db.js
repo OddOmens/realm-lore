@@ -55,6 +55,17 @@ function parseFrontmatterOnly(raw) {
 
 // ── dbService ─────────────────────────────────────────────────────────────────
 
+// Lists load only each file's front matter, so an item taken from a list has
+// no `content`. Saving it as-is would write an empty body over the real one
+// (reordering chapters used to wipe them), so read the body back first.
+async function keepExistingBody(storeName, item) {
+  if (item.content !== undefined || !item.id) return;
+  const fileRes = await api.fsRead(`${activeWorld}/${storeName}/${item.id}.md`).catch(() => null);
+  if (fileRes && !fileRes.isDir && typeof fileRes.content === 'string') {
+    item.content = parseMd(fileRes.content).content;
+  }
+}
+
 export const dbService = {
   async getWorlds() {
     const data = await api.listWorlds();
@@ -97,6 +108,7 @@ export const dbService = {
   },
 
   async put(storeName, item) {
+    await keepExistingBody(storeName, item);
     item.updatedAt = Date.now();
     if (!item.createdAt) item.createdAt = Date.now();
     if (!item.id) item.id = uuidv4();
@@ -116,6 +128,7 @@ export const dbService = {
   },
 
   async putMany(storeName, items) {
+    await Promise.all(items.map(item => keepExistingBody(storeName, item)));
     const serialized = items.map(item => {
       item.updatedAt = Date.now();
       if (!item.createdAt) item.createdAt = Date.now();

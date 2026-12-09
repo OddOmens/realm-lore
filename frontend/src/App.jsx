@@ -5,34 +5,76 @@ import { useAppSettings, applyAppSettings } from './store/useAppSettings';
 import AppChrome from './components/Sidebar';
 import BottomNav from './components/BottomNav';
 import SaveBanner from './components/SaveBanner';
+import PagesWatcher from './components/PagesWatcher';
 import OnboardingModal from './components/OnboardingModal';
 import ErrorBoundary from './components/ErrorBoundary';
 import { api } from './lib/api';
 import { useRouteTransitions, useEdgeSwipeBack } from './lib/nativeFeel';
 
-const Dashboard      = lazy(() => import('./pages/Dashboard'));
-const Characters     = lazy(() => import('./pages/Characters'));
-const Locations      = lazy(() => import('./pages/Locations'));
-const Things         = lazy(() => import('./pages/Things'));
-const Notes          = lazy(() => import('./pages/Notes'));
-const Lore           = lazy(() => import('./pages/Lore'));
-const Factions       = lazy(() => import('./pages/Factions'));
-const Creatures      = lazy(() => import('./pages/Creatures'));
-const Races          = lazy(() => import('./pages/Races'));
-const Stories        = lazy(() => import('./pages/Stories'));
-const StoryEditor    = lazy(() => import('./pages/StoryEditor'));
-const BookDetail     = lazy(() => import('./pages/BookDetail'));
-const EntityWiki     = lazy(() => import('./pages/EntityWiki'));
-const Settings       = lazy(() => import('./pages/Settings'));
-const Trash          = lazy(() => import('./pages/Trash'));
-const Timeline       = lazy(() => import('./pages/Timeline'));
-const Maps           = lazy(() => import('./pages/Maps'));
-const AssetGallery   = lazy(() => import('./pages/AssetGallery'));
-const MapDetail      = lazy(() => import('./pages/MapDetail'));
-const NameGenerator  = lazy(() => import('./pages/NameGenerator'));
-const CustomEntities = lazy(() => import('./pages/CustomEntities'));
-const DndTools       = lazy(() => import('./pages/DndTools'));
-const More           = lazy(() => import('./pages/More'));
+// Each page is its own chunk. Over Tailscale a chunk fetch is a slow round
+// trip, so once the app has settled, every page is fetched in the background
+// (light ones first) and later tab switches never wait on the network.
+const pageLoaders = {
+  Dashboard: () => import('./pages/Dashboard'),
+  Characters: () => import('./pages/Characters'),
+  Locations: () => import('./pages/Locations'),
+  Things: () => import('./pages/Things'),
+  Notes: () => import('./pages/Notes'),
+  Lore: () => import('./pages/Lore'),
+  Factions: () => import('./pages/Factions'),
+  Creatures: () => import('./pages/Creatures'),
+  Races: () => import('./pages/Races'),
+  Stories: () => import('./pages/Stories'),
+  StoryEditor: () => import('./pages/StoryEditor'),
+  BookDetail: () => import('./pages/BookDetail'),
+  EntityWiki: () => import('./pages/EntityWiki'),
+  Settings: () => import('./pages/Settings'),
+  Trash: () => import('./pages/Trash'),
+  Timeline: () => import('./pages/Timeline'),
+  Maps: () => import('./pages/Maps'),
+  AssetGallery: () => import('./pages/AssetGallery'),
+  MapDetail: () => import('./pages/MapDetail'),
+  NameGenerator: () => import('./pages/NameGenerator'),
+  CustomEntities: () => import('./pages/CustomEntities'),
+  DndTools: () => import('./pages/DndTools'),
+  More: () => import('./pages/More'),
+};
+const HEAVY_PAGES = ['DndTools', 'MapDetail', 'NameGenerator'];
+
+const Dashboard      = lazy(pageLoaders.Dashboard);
+const Characters     = lazy(pageLoaders.Characters);
+const Locations      = lazy(pageLoaders.Locations);
+const Things         = lazy(pageLoaders.Things);
+const Notes          = lazy(pageLoaders.Notes);
+const Lore           = lazy(pageLoaders.Lore);
+const Factions       = lazy(pageLoaders.Factions);
+const Creatures      = lazy(pageLoaders.Creatures);
+const Races          = lazy(pageLoaders.Races);
+const Stories        = lazy(pageLoaders.Stories);
+const StoryEditor    = lazy(pageLoaders.StoryEditor);
+const BookDetail     = lazy(pageLoaders.BookDetail);
+const EntityWiki     = lazy(pageLoaders.EntityWiki);
+const Settings       = lazy(pageLoaders.Settings);
+const Trash          = lazy(pageLoaders.Trash);
+const Timeline       = lazy(pageLoaders.Timeline);
+const Maps           = lazy(pageLoaders.Maps);
+const AssetGallery   = lazy(pageLoaders.AssetGallery);
+const MapDetail      = lazy(pageLoaders.MapDetail);
+const NameGenerator  = lazy(pageLoaders.NameGenerator);
+const CustomEntities = lazy(pageLoaders.CustomEntities);
+const DndTools       = lazy(pageLoaders.DndTools);
+const More           = lazy(pageLoaders.More);
+
+function prefetchPages() {
+  const order = Object.keys(pageLoaders).sort((a, b) => HEAVY_PAGES.includes(a) - HEAVY_PAGES.includes(b));
+  const idle = window.requestIdleCallback || ((cb) => setTimeout(cb, 200));
+  const next = () => {
+    const name = order.shift();
+    if (!name) return;
+    pageLoaders[name]().catch(() => {}).finally(() => idle(next));
+  };
+  idle(next);
+}
 
 function PageLoader() {
   return (
@@ -65,6 +107,12 @@ function Shell() {
   useEdgeSwipeBack(pageRef);
 
   useEffect(() => { initialize(); }, [initialize]);
+
+  // Warm the other pages' code once the first screen is up.
+  useEffect(() => {
+    const t = setTimeout(prefetchPages, 1500);
+    return () => clearTimeout(t);
+  }, []);
 
   useEffect(() => {
     api.getInfo().then(({ firstLaunch, worldsPath: wp }) => {
@@ -120,6 +168,7 @@ function Shell() {
       </AppChrome>
       <BottomNav />
       <SaveBanner />
+      <PagesWatcher />
       {showOnboarding && (
         <OnboardingModal worldsPath={worldsPath} onClose={() => setShowOnboarding(false)} />
       )}

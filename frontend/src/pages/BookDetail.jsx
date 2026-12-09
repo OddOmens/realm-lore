@@ -3,8 +3,10 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useWorldStore } from '../store/useWorldStore';
 import {
   ArrowLeft, Plus, Trash2, GripVertical,
-  ArrowRight, BookOpen, LayoutGrid, List, Download, Target,
+  ArrowRight, BookOpen, LayoutGrid, List, Download, Target, FileUp, FileText, Loader2,
 } from 'lucide-react';
+import { BookCast, BookThreads } from '../components/BookTracker';
+import PagesLinkModal from '../components/PagesLinkModal';
 import ConfirmModal from '../components/ConfirmModal';
 import Modal from '../components/Modal';
 import { compileHtmlManuscript, downloadTextFile, downloadBlob } from '../lib/exportBook';
@@ -135,7 +137,7 @@ function AddChapterModal({ onSave, onClose }) {
   );
 }
 
-function ChapterRow({ story, index, onDelete, onDragStart, onDragEnter, onDragEnd }) {
+function ChapterRow({ story, index, detail, canDrag, onDelete, onDragStart, onDragEnter, onDragEnd }) {
   const navigate = useNavigate();
   const [isDragOver, setIsDragOver] = useState(false);
   const words = story.wordCount || 0;
@@ -144,7 +146,7 @@ function ChapterRow({ story, index, onDelete, onDragStart, onDragEnter, onDragEn
 
   return (
     <div
-      draggable
+      draggable={canDrag}
       onDragStart={e => { e.dataTransfer.effectAllowed = 'move'; onDragStart(index); }}
       onDragEnter={() => { setIsDragOver(true); onDragEnter(index); }}
       onDragLeave={() => setIsDragOver(false)}
@@ -167,6 +169,12 @@ function ChapterRow({ story, index, onDelete, onDragStart, onDragEnter, onDragEn
         <p className="text-sm font-medium text-foreground truncate">
           {story.name}
         </p>
+        {(detail || story.pagesMissing) && (
+          <p className="text-xs text-muted-foreground truncate">
+            {story.pagesMissing && <span className="text-amber-500">Not in the Pages document · </span>}
+            {detail}
+          </p>
+        )}
         {story.preview ? (
           <p className="text-xs text-muted-foreground truncate">{story.preview.slice(0, 80)}…</p>
         ) : (
@@ -226,6 +234,35 @@ export default function BookDetail() {
   const [deletingChapter, setDeletingChapter] = useState(null);
   const [chapterView, setChapterView] = useState('list'); // 'list' | 'corkboard'
   const [compileOpen, setCompileOpen] = useState(false);
+  const [mainView, setMainView] = useState('chapters'); // 'chapters' | 'cast' | 'threads'
+  const [linking, setLinking] = useState(null); // inbox item from an upload
+  const [uploading, setUploading] = useState(false);
+  const characters = useWorldStore(state => state.characters);
+  const locations = useWorldStore(state => state.locations);
+  const reloadWriting = useWorldStore(state => state.reloadWriting);
+
+  const detailFor = (c) => [
+    c.povId && characters.find(x => x.id === c.povId) && `POV ${characters.find(x => x.id === c.povId).name}`,
+    c.placeId && locations.find(x => x.id === c.placeId)?.name,
+    [c.storyYear != null && c.storyYear !== '' ? `Year ${c.storyYear}` : null, c.storyDate].filter(Boolean).join(', '),
+  ].filter(Boolean).join(' · ');
+
+  const updateFromPages = async () => {
+    setUploading(true);
+    try {
+      const res = await api.pagesUpload();
+      if (res.canceled) return;
+      if (res.status === 'waiting') setLinking({ id: res.inboxId, name: res.name });
+      else {
+        await reloadWriting();
+        window.dispatchEvent(new CustomEvent('wb-save-flash', { detail: { label: res.message || 'Updated from Pages' } }));
+      }
+    } catch (e) {
+      window.alert(e.message);
+    } finally {
+      setUploading(false);
+    }
+  };
 
   // Fetch full content of all book chapters when compile modal is opened
   useEffect(() => {
@@ -350,14 +387,30 @@ export default function BookDetail() {
               <Target /> Set word goal
             </button>
           )}
+
+          <div className="space-y-2 pt-1">
+            {book.pagesDoc && (
+              <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+                <FileText size={13} className="mt-px shrink-0" />
+                <span>Written in Apple Pages (“{book.pagesDocName || book.pagesDoc}”). Chapters update when you run the Shortcut.</span>
+              </p>
+            )}
+            <button onClick={updateFromPages} disabled={uploading} className="btn btn-outline btn-sm w-full" title="Upload a Word copy of a Pages document (Share → Send a Copy → Word)">
+              {uploading ? <Loader2 className="animate-spin" /> : <FileUp />} Update from Pages
+            </button>
+          </div>
         </aside>
 
         <main className="flex-1 flex flex-col overflow-hidden">
           <div className="px-4 sm:px-6 py-3 border-b border-border shrink-0 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-baseline gap-2">
-              <h2 className="section-title">Chapters</h2>
-              <span className="text-xs text-muted-foreground tabular-nums">{chapters.length}</span>
+            <div className="tabs" role="tablist">
+              <button role="tab" aria-selected={mainView === 'chapters'} onClick={() => setMainView('chapters')} className="tab">
+                Chapters <span className="tabular-nums text-muted-foreground">{chapters.length}</span>
+              </button>
+              <button role="tab" aria-selected={mainView === 'cast'} onClick={() => setMainView('cast')} className="tab">Cast</button>
+              <button role="tab" aria-selected={mainView === 'threads'} onClick={() => setMainView('threads')} className="tab">Threads</button>
             </div>
+            {mainView === 'chapters' && (
             <div className="flex flex-wrap items-center gap-1.5">
               <div className="tabs" role="tablist">
                 <button
@@ -388,10 +441,15 @@ export default function BookDetail() {
                 <Plus /> Add chapter
               </button>
             </div>
+            )}
           </div>
 
           <div className="flex-1 overflow-y-auto">
-            {chapters.length === 0 ? (
+            {mainView === 'cast' ? (
+              <BookCast book={book} chapters={chapters} />
+            ) : mainView === 'threads' ? (
+              <BookThreads book={book} chapters={chapters} />
+            ) : chapters.length === 0 ? (
               <div className="m-4 sm:m-6 flex flex-col items-center justify-center text-center px-6 py-14 rounded-lg border border-dashed border-border">
                 <span className="mb-3 grid size-10 place-items-center rounded-lg bg-muted text-muted-foreground">
                   <BookOpen size={18} />
@@ -417,6 +475,7 @@ export default function BookDetail() {
                       <span className="text-xs tabular-nums text-muted-foreground w-5 shrink-0">{chapter.chapterNumber ?? index + 1}</span>
                       <span className="text-sm font-semibold text-foreground line-clamp-2">{chapter.name}</span>
                     </div>
+                    {detailFor(chapter) && <p className="text-xs text-brand truncate">{detailFor(chapter)}</p>}
                     <p className="text-xs text-muted-foreground line-clamp-4 flex-1">
                       {chapter.preview ? chapter.preview.replace(/\[\[(.*?)\]\]/g, '$1').slice(0, 220) : 'Empty chapter'}
                     </p>
@@ -449,6 +508,8 @@ export default function BookDetail() {
                       key={chapter.id}
                       story={chapter}
                       index={index}
+                      detail={detailFor(chapter)}
+                      canDrag={!chapter.pagesDoc}
                       onDelete={setDeletingChapter}
                       onDragStart={handleDragStart}
                       onDragEnter={handleDragEnter}
@@ -461,6 +522,10 @@ export default function BookDetail() {
           </div>
         </main>
       </div>
+
+      {linking && (
+        <PagesLinkModal item={linking} presetBookId={book.id} onClose={() => setLinking(null)} onDone={() => setLinking(null)} />
+      )}
 
       {compileOpen && (
         <Modal title="Compile manuscript" onClose={() => setCompileOpen(false)} size="md">

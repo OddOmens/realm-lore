@@ -156,3 +156,10 @@ func (a *Auth) Login(w http.ResponseWriter, r *http.Request, password string) (i
 func (a *Auth) Logout(w http.ResponseWriter, r *http.Request) {
 	a.setCookie(w, r, "", -1)
 }
+
+// Limited reports whether the request's address has failed too often
+// recently (wrong passwords and wrong tokens count alike).
+func (a *Auth) Limited(r *http.Request) bool { return a.limited(clientIP(r)) }
+
+// Failed records a failed credential from the request's address.
+func (a *Auth) Failed(r *http.Request) { a.fail(clientIP(r)) }

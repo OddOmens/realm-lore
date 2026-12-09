@@ -21,6 +21,7 @@ export const useWorldStore = create((set, get) => ({
   customStamps: [],
   customTypes: [],
   customEntities: [],
+  threads: [],
   isLoading: true,
   // Server-side backup schedule; loaded from the server in initialize().
   backupConfig: {
@@ -39,6 +40,38 @@ export const useWorldStore = create((set, get) => ({
       [type]: state[type].map(e => e.id === id ? { ...e, ...full } : e)
     }));
     return full;
+  },
+
+  // Loads the text of every chapter that isn't loaded yet (one request), for
+  // the cast, last-seen and appears-in views.
+  ensureStoryContent: async () => {
+    if (get().stories.every(s => s.content !== undefined)) return;
+    const full = await dbService.getAll('stories');
+    const byId = new Map(full.map(s => [s.id, s]));
+    set(state => ({
+      stories: state.stories.map(s => (s.content === undefined && byId.has(s.id)) ? { ...s, content: byId.get(s.id).content } : s),
+    }));
+  },
+
+  // Re-read chapters, books and threads after a sync from Apple Pages. Loaded
+  // chapter text is dropped only for chapters that changed, so open pages refetch.
+  reloadWriting: async () => {
+    const [stories, books, threads] = await Promise.all([
+      dbService.getAllIndex('stories'),
+      dbService.getAll('books'),
+      dbService.getAll('threads'),
+    ]);
+    set(state => {
+      const old = new Map(state.stories.map(s => [s.id, s]));
+      return {
+        stories: stories.map(s => {
+          const prev = old.get(s.id);
+          return prev && prev.updatedAt === s.updatedAt && prev.content !== undefined ? { ...s, content: prev.content } : s;
+        }),
+        books,
+        threads,
+      };
+    });
   },
 
   backfillStories: async (storiesList) => {
@@ -80,7 +113,7 @@ export const useWorldStore = create((set, get) => ({
         setActiveWorld(current);
       }
 
-      const [characters, locations, things, lore, factions, creatures, races, stories, relationships, rawMaps, books, customStamps, customTypes, customEntities, notes] = await Promise.all([
+      const [characters, locations, things, lore, factions, creatures, races, stories, relationships, rawMaps, books, customStamps, customTypes, customEntities, notes, threads] = await Promise.all([
         dbService.getAllIndex('characters'),
         dbService.getAllIndex('locations'),
         dbService.getAllIndex('things'),
@@ -96,9 +129,10 @@ export const useWorldStore = create((set, get) => ({
         dbService.getAll('_customTypes'),
         dbService.getAllIndex('customEntities'),
         dbService.getAllIndex('notes'),
+        dbService.getAll('threads'),
       ]);
 
-      set({ worlds, activeWorld: current, characters, locations, things, lore, factions, creatures, races, stories, relationships, maps: rawMaps, books, customStamps, customTypes, customEntities, notes, isLoading: false });
+      set({ worlds, activeWorld: current, characters, locations, things, lore, factions, creatures, races, stories, relationships, maps: rawMaps, books, customStamps, customTypes, customEntities, notes, threads, isLoading: false });
       
       // Asynchronously trigger self-healing backfill for stories
       get().backfillStories(stories);
@@ -113,7 +147,7 @@ export const useWorldStore = create((set, get) => ({
     setActiveWorld(worldName);
     set({ activeWorld: worldName, isLoading: true });
 
-    const [characters, locations, things, lore, factions, creatures, races, stories, relationships, rawMaps, books, customStamps, customTypes, customEntities, notes] = await Promise.all([
+    const [characters, locations, things, lore, factions, creatures, races, stories, relationships, rawMaps, books, customStamps, customTypes, customEntities, notes, threads] = await Promise.all([
         dbService.getAllIndex('characters'),
         dbService.getAllIndex('locations'),
         dbService.getAllIndex('things'),
@@ -129,8 +163,9 @@ export const useWorldStore = create((set, get) => ({
         dbService.getAll('_customTypes'),
         dbService.getAllIndex('customEntities'),
         dbService.getAllIndex('notes'),
+        dbService.getAll('threads'),
     ]);
-    set({ characters, locations, things, lore, factions, creatures, races, stories, relationships, maps: rawMaps, books, customStamps, customTypes, customEntities, notes, isLoading: false });
+    set({ characters, locations, things, lore, factions, creatures, races, stories, relationships, maps: rawMaps, books, customStamps, customTypes, customEntities, notes, threads, isLoading: false });
     
     // Asynchronously trigger self-healing backfill for stories
     get().backfillStories(stories);

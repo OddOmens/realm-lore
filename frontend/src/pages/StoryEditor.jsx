@@ -1,12 +1,22 @@
-import TextareaAutosize from 'react-textarea-autosize';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useWorldStore } from '../store/useWorldStore';
-import { ArrowLeft, Save, Eye, Edit3, CheckCircle2, Loader2, Target, Timer, StickyNote, Maximize2, Minimize2, SlidersHorizontal, Tag, Rows3, Replace, X, ChevronRight } from 'lucide-react';
+import { ArrowLeft, Save, Eye, Edit3, CheckCircle2, Loader2, Target, Timer, StickyNote, Maximize2, Minimize2, SlidersHorizontal, Tag, Rows3, Replace, ChevronRight, ScanSearch, FileText, Unlink } from 'lucide-react';
 import StoryRenderer from '../components/StoryRenderer';
 import PagedEditor from '../components/PagedEditor';
 import Modal from '../components/Modal';
 import { recordWritingDay } from '../lib/writingStreak';
+import ChapterPanel from '../components/ChapterPanel';
+import { api } from '../lib/api';
+
+function ago(ms) {
+  if (!ms) return '';
+  const s = Math.round((Date.now() - ms) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return new Date(ms).toLocaleDateString();
+}
 
 const STATUS_CYCLE = ['Draft', 'In Progress', 'Complete'];
 const STATUS_DOTS = {
@@ -169,7 +179,8 @@ export default function StoryEditor() {
   const [saveState, setSaveState] = useState('saved');
   const [wordGoal, setWordGoalState] = useState(story?.wordGoal ?? null);
   const [status, setStatus] = useState(story?.status || 'Draft');
-  const [showNotes, setShowNotes] = useState(false);
+  const [panelTab, setPanelTab] = useState(null); // null = closed, else 'cast' | 'threads' | 'details' | 'notes'
+  const reloadWriting = useWorldStore(s => s.reloadWriting);
   const [notes, setNotes] = useState(story?.notes || '');
   const [focusMode, setFocusMode] = useState(false);
   const [showDimSliders, setShowDimSliders] = useState(false);
@@ -180,6 +191,17 @@ export default function StoryEditor() {
   const { time: sessionTime } = useSessionTimer();
   const [sessionBaselineWords, setSessionBaselineWords] = useState(null);
   const isStoryLoaded = story && story.content !== undefined;
+  // Chapters synced from Apple Pages are read-only here; Pages is where they're edited.
+  const synced = !!story?.pagesDoc;
+  const unlink = async () => {
+    const book = story.pagesMode !== 'chapter';
+    const msg = book
+      ? `Stop syncing “${parentBook?.name || 'this book'}” from Pages?\n\nEvery chapter becomes editable here again. If you run the Shortcut on that document later, Realm Lore will ask where it goes.`
+      : 'Stop syncing this chapter from Pages so you can edit it here?\n\nIf you run the Shortcut on that document later, Realm Lore will ask where it goes.';
+    if (!window.confirm(msg)) return;
+    await api.pagesUnlink({ world: activeWorld, bookId: book ? story.bookId : '', storyId: book ? '' : story.id });
+    await reloadWriting();
+  };
 
   const latestRef = useRef({ title, content, dirty: false });
   const autosaveTimer = useRef(null);
@@ -298,7 +320,8 @@ export default function StoryEditor() {
         <input
           className="flex-1 min-w-[5rem] h-8 rounded-md bg-transparent px-1.5 text-[0.9375rem] font-semibold text-foreground placeholder:text-muted-foreground/50 hover:bg-accent/50 focus:bg-accent/50 focus:outline-none transition-colors"
           value={title}
-          onChange={e => { setTitle(e.target.value); scheduleAutosave(e.target.value, content); }}
+          onChange={e => { if (synced) return; setTitle(e.target.value); scheduleAutosave(e.target.value, content); }}
+          readOnly={synced}
           placeholder="Chapter title"
         />
 
@@ -324,16 +347,24 @@ export default function StoryEditor() {
 
           {/* Notes toggle */}
           <button
-            onClick={() => setShowNotes(n => !n)}
+            onClick={() => setPanelTab(t => t && t !== 'notes' ? null : 'cast')}
+            title="Tracker: who's in this chapter, threads, details"
+            aria-pressed={!!panelTab && panelTab !== 'notes'}
+            className={iconBtn(!!panelTab && panelTab !== 'notes')}
+          >
+            <ScanSearch />
+          </button>
+          <button
+            onClick={() => setPanelTab(t => t === 'notes' ? null : 'notes')}
             title="Chapter notes"
-            aria-pressed={showNotes}
-            className={iconBtn(showNotes)}
+            aria-pressed={panelTab === 'notes'}
+            className={iconBtn(panelTab === 'notes')}
           >
             <StickyNote />
           </button>
 
           {/* Chip toggle — preview only */}
-          {mode === 'preview' && (
+          {(mode === 'preview' || synced) && (
             <button
               onClick={() => setShowChips(s => !s)}
               title={showChips ? 'Hide entity chips' : 'Show entity chips'}
@@ -355,7 +386,7 @@ export default function StoryEditor() {
           </button>
 
           {/* Scene break */}
-          {mode === 'edit' && (
+          {mode === 'edit' && !synced && (
             <button
               type="button"
               onClick={() => editorRef.current?.insertSceneBreak?.()}
@@ -367,7 +398,7 @@ export default function StoryEditor() {
           )}
 
           {/* Find & replace */}
-          {mode === 'edit' && (
+          {mode === 'edit' && !synced && (
             <button
               type="button"
               onClick={() => setShowFindReplace(true)}
@@ -387,6 +418,12 @@ export default function StoryEditor() {
             {focusMode ? <Minimize2 /> : <Maximize2 />}
           </button>
 
+          {synced ? (
+            <span className="badge ml-1 hidden sm:inline-flex items-center gap-1" title={`Synced from the Pages document “${story.pagesDocName || story.pagesDoc}”`}>
+              <FileText size={11} /> From Pages
+            </span>
+          ) : (
+          <>
           <div className="hidden sm:flex items-center gap-1 mx-1.5 text-xs text-muted-foreground">
             {saveState === 'saving'  && <><Loader2 size={12} className="animate-spin" /> Saving…</>}
             {saveState === 'unsaved' && <span>Unsaved</span>}
@@ -421,6 +458,8 @@ export default function StoryEditor() {
           >
             <Save /><span className="hidden sm:inline">Save</span>
           </button>
+          </>
+          )}
         </div>
       </header>
 
@@ -473,8 +512,21 @@ export default function StoryEditor() {
             </div>
           )}
 
+          {synced && (
+            <div style={{ maxWidth: Math.max(pageWidth, 420), margin: '0 auto' }} className="mb-6 card px-4 py-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
+              <FileText size={16} className="shrink-0 text-muted-foreground" />
+              <p className="flex-1 min-w-[12rem] text-muted-foreground">
+                {story.pagesMissing
+                  ? <>This chapter is no longer in the Pages document <span className="text-foreground">“{story.pagesDocName || story.pagesDoc}”</span>. It was kept here.</>
+                  : <>Written in Apple Pages (<span className="text-foreground">“{story.pagesDocName || story.pagesDoc}”</span>), synced {ago(story.pagesSyncedAt)}. Edit it in Pages and run the Shortcut to update it here.</>}
+              </p>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={unlink}>
+                <Unlink /> {story.pagesMode === 'chapter' ? 'Edit here instead' : 'Unlink book'}
+              </button>
+            </div>
+          )}
           <div style={{ maxWidth: pageWidth, margin: '0 auto' }}>
-            {mode === 'edit' ? (
+            {mode === 'edit' && !synced ? (
               <PagedEditor
                 ref={editorRef}
                 value={content}
@@ -490,28 +542,17 @@ export default function StoryEditor() {
           </div>
         </main>
 
-        {/* Chapter notes panel */}
-        {showNotes && (
-          <aside className="w-72 shrink-0 border-l border-sidebar-border bg-sidebar flex flex-col overflow-hidden">
-            <div className="flex h-11 items-center justify-between pl-4 pr-2 border-b border-sidebar-border">
-              <div className="flex items-center gap-2">
-                <StickyNote size={15} className="text-muted-foreground" />
-                <span className="section-title">Chapter notes</span>
-              </div>
-              <button onClick={() => setShowNotes(false)} aria-label="Close notes" className="btn btn-ghost btn-icon btn-sm">
-                <X />
-              </button>
-            </div>
-            <TextareaAutosize
-              value={notes}
-              onChange={e => saveNotes(e.target.value)}
-              placeholder="Jot down ideas, reminders, outline points for this chapter…"
-              className="flex-1 bg-transparent text-sm text-foreground resize-none focus:outline-none px-4 py-3 leading-relaxed placeholder:text-muted-foreground/60"
-            />
-            <div className="px-4 py-2 border-t border-sidebar-border">
-              <p className="text-xs text-muted-foreground">Notes are private — not exported with story text.</p>
-            </div>
-          </aside>
+        {panelTab && (
+          <ChapterPanel
+            story={story}
+            book={parentBook}
+            content={content}
+            notes={notes}
+            onNotesChange={saveNotes}
+            tab={panelTab}
+            onTab={setPanelTab}
+            onClose={() => setPanelTab(null)}
+          />
         )}
       </div>
 

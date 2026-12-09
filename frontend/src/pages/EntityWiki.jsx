@@ -17,6 +17,8 @@ import { isFavorite, toggleFavorite } from '../lib/favorites';
 import StatBlockEditor from '../components/dnd/StatBlockEditor';
 import OrgChart from '../components/OrgChart';
 import { api, assetUrl } from '../lib/api';
+import { useTracked } from '../lib/useTracked';
+import { chapterSort } from '../lib/mentions';
 
 const AUTOSAVE_DELAY = 1200;
 
@@ -1234,44 +1236,60 @@ function RelationshipsPanel({ entityId, entityType }) {
 }
 
 // ── Appears In panel ──────────────────────────────────────────────────────────
-function AppearsIn({ entityName }) {
+// Finds the entry by name, alias or first name in every chapter's plain text
+// (chapters synced from Apple Pages have no [[links]]), in reading order, and
+// marks where it was last seen.
+function AppearsIn({ entity, entityType }) {
   const navigate = useNavigate();
   const stories  = useWorldStore(s => s.stories);
+  const books    = useWorldStore(s => s.books);
+  const ensureStoryContent = useWorldStore(s => s.ensureStoryContent);
+  useEffect(() => { ensureStoryContent(); }, [ensureStoryContent]);
+  const { matcher } = useTracked();
+  const key = `${entityType}:${entity.id}`;
+  const loaded = stories.every(s => s.content !== undefined);
 
   const mentions = useMemo(() => {
-    const name = (entityName || '').trim();
-    if (!name) return [];
-    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const chipRe = new RegExp(`\\[\\[${escaped}\\]\\]`, 'g');
+    const bookOrder = new Map(books.map((b, i) => [b.id, i]));
     return stories
       .map(s => {
-        const text = (s.content || '').replace(/\f/g, ' ');
-        const matches = text.match(chipRe);
-        const count = matches ? matches.length : 0;
-        return count > 0 ? { ...s, _count: count } : null;
+        const hit = matcher.count(s.content || '').get(key);
+        return hit ? { ...s, _count: hit.count, _book: books.find(b => b.id === s.bookId) } : null;
       })
       .filter(Boolean)
-      .sort((a, b) => b._count - a._count);
-  }, [stories, entityName]);
+      .sort((a, b) => {
+        const ba = bookOrder.get(a.bookId) ?? 1e9, bb = bookOrder.get(b.bookId) ?? 1e9;
+        if (ba !== bb) return ba - bb;
+        return chapterSort(a, b);
+      });
+  }, [stories, books, matcher, key]);
+
+  // The last chapter of the book they appear in latest.
+  const last = mentions.length ? mentions[mentions.length - 1].id : null;
 
   return (
     <div className="card overflow-hidden">
       <div className="px-4 h-10 border-b border-border flex items-center justify-between">
         <h3 className="text-[0.8125rem] font-semibold text-foreground">Appears In</h3>
         {mentions.length > 0 && (
-          <span className="text-xs text-muted-foreground">{mentions.length} {mentions.length === 1 ? 'story' : 'stories'}</span>
+          <span className="text-xs text-muted-foreground">{mentions.length} {mentions.length === 1 ? 'chapter' : 'chapters'}</span>
         )}
       </div>
-      {mentions.length === 0 ? (
+      {!loaded ? (
+        <p className="px-4 py-4 text-[0.8125rem] text-muted-foreground text-center">Reading chapters…</p>
+      ) : mentions.length === 0 ? (
         <p className="px-4 py-4 text-[0.8125rem] text-muted-foreground text-center">Not mentioned in any stories yet.</p>
       ) : (
-        <div className="divide-y divide-border">
+        <div className="divide-y divide-border max-h-96 overflow-y-auto">
           {mentions.map(s => (
-            <button key={s.id} onClick={() => navigate(`/stories/${s.id}`)} className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-accent/60 transition-colors group">
+            <button key={s.id} onClick={() => navigate(`/stories/${s.id}`)} className="w-full flex items-center gap-3 px-4 py-2.5 text-left hover:bg-accent/60 transition-colors group">
               <BookOpen size={14} className="text-muted-foreground shrink-0" />
-              <span className="flex-1 text-[0.8125rem] font-medium text-foreground truncate">{s.name}</span>
+              <span className="flex-1 min-w-0">
+                <span className="block text-[0.8125rem] font-medium text-foreground truncate">{s.name}</span>
+                {s._book && <span className="block text-xs text-muted-foreground truncate">{s._book.name}{s.chapterNumber != null ? ` · Ch ${s.chapterNumber}` : ''}</span>}
+              </span>
+              {s.id === last && mentions.length > 1 && <span className="badge !text-[0.6875rem] shrink-0">Last seen</span>}
               <span className="shrink-0 text-xs px-1.5 py-0.5 rounded-md bg-muted text-muted-foreground tabular-nums">{s._count}×</span>
-              <ExternalLink size={11} className="text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
             </button>
           ))}
         </div>
@@ -2564,7 +2582,7 @@ export function EntityWikiContent() {
               />
             )}
             <RelationshipsPanel entityId={id} entityType={entityType} />
-            <AppearsIn entityName={values.name || entity.name} />
+            <AppearsIn entity={entity} entityType={entityType} />
             <Backlinks entityId={id} entityName={values.name || entity.name} entityType={entityType} />
             <MiniGraph entityId={id} entityType={entityType} entityName={values.name || entity.name} allEntities={allEntities} />
           </aside>

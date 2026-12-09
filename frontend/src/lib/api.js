@@ -176,6 +176,26 @@ export const api = {
   stampsList:  ()    => get('/api/stamps'),
   stampsImage: (rel) => get(`/api/stamps/image?rel=${enc(rel)}`),
 
+  // Apple Pages sync
+  pagesStatus:   ()                  => get('/api/pages/status'),
+  pagesInbox:    ()                  => get('/api/pages/inbox'),
+  pagesDiscard:  (id)                => del(`/api/pages/inbox/${enc(id)}`),
+  pagesPlan:     (inboxId, link)     => post('/api/pages/plan', { inboxId, link }),
+  pagesLink:     (inboxId, link)     => post('/api/pages/link', { inboxId, link }),
+  pagesUnlink:   ({ world, bookId, storyId }) => post('/api/pages/unlink', { world, bookId, storyId }),
+  pagesToken:    ()                  => get('/api/pages/token'),
+  pagesNewToken: ()                  => post('/api/pages/token'),
+  pagesRevokeToken: ()               => del('/api/pages/token'),
+  // Sends a Word or text copy of a Pages document. Resolves with
+  // { status: 'synced' | 'waiting', ... }, or { canceled: true }.
+  pagesUpload: async () => {
+    const [file] = await pickFiles({ accept: '.docx,.txt,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain' });
+    if (!file) return { canceled: true };
+    const form = new FormData();
+    form.append('file', file, file.name);
+    return post('/api/pages/sync', form);
+  },
+
   // Exports
   exportPdf: async ({ title, htmlContent }) => {
     const w = window.open('', '_blank');

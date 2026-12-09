@@ -5,7 +5,7 @@ import { useWorldStore } from '../store/useWorldStore';
 import { 
   Plus, TrendingUp, Users, Map as MapIcon, Box, BookMarked,
   ExternalLink, Flag, PawPrint, Clock,
-  Swords, Compass, Sparkles, Skull, Landmark, Flame, Eye, MapPin, Pencil, Trash2, Search, X
+  Swords, Compass, Sparkles, Skull, Landmark, Flame, Eye, MapPin, Pencil, Trash2, Search, X, BookOpen
 } from 'lucide-react';
 import Modal from '../components/Modal';
 import ConfirmModal from '../components/ConfirmModal';
@@ -170,6 +170,7 @@ const EVENT_TYPE_ICONS = {
   collapse:  Flame, 
   prophecy:  Eye, 
   event:     MapPin,
+  chapter:   BookOpen,
 };
 
 export default function Timeline() {
@@ -180,6 +181,8 @@ export default function Timeline() {
   const lore        = useWorldStore(s => s.lore);
   const factions    = useWorldStore(s => s.factions);
   const creatures   = useWorldStore(s => s.creatures);
+  const stories     = useWorldStore(s => s.stories);
+  const books       = useWorldStore(s => s.books);
   const addEntity                 = useWorldStore(s => s.addEntity);
   const updateEntity              = useWorldStore(s => s.updateEntity);
   const deleteEntity              = useWorldStore(s => s.deleteEntity);
@@ -201,14 +204,34 @@ export default function Timeline() {
       return e.year || 0;
     };
 
-    return lore.filter(e => e._isTimelineEvent === true)
+    // Chapters given an in-world year or date (in the chapter's Tracker → Details).
+    const chapterEvents = stories
+      .filter(s => (s.storyYear != null && s.storyYear !== '') || s.storyDate)
+      .map(s => {
+        const book = books.find(b => b.id === s.bookId);
+        return {
+          id: `chapter-${s.id}`,
+          storyId: s.id,
+          _chapter: true,
+          name: s.name,
+          type: 'chapter',
+          year: typeof s.storyYear === 'number' ? s.storyYear : 0,
+          date: s.storyDate || '',
+          era: s.storyEra || '',
+          description: [book?.name, s.chapterNumber != null ? `Chapter ${s.chapterNumber}` : null].filter(Boolean).join(' · '),
+          linkedIds: [s.povId, s.placeId].filter(Boolean),
+          _order: (s.chapterNumber ?? 0) / 1000,
+        };
+      });
+
+    return [...lore.filter(e => e._isTimelineEvent === true), ...chapterEvents]
       .sort((a, b) => {
         const ya = getEffectiveYear(a);
         const yb = getEffectiveYear(b);
         if (ya !== yb) return ya - yb;
         return (a._order ?? 0) - (b._order ?? 0);
       });
-  }, [lore]);
+  }, [lore, stories, books]);
 
   const allEntities = useMemo(() => [
     ...characters.map(e => ({ ...e, _type: 'characters' })),
@@ -384,7 +407,11 @@ export default function Timeline() {
                                 <div className="flex items-start gap-3 px-4 py-3">
                                   <div className="flex-1 min-w-0">
                                     <div className="flex items-center gap-2 flex-wrap">
-                                      <p className="text-sm font-semibold text-foreground">{event.name}</p>
+                                      {event._chapter ? (
+                                        <button type="button" onClick={() => navigate(`/stories/${event.storyId}`)} className="text-sm font-semibold text-foreground hover:underline text-left">{event.name}</button>
+                                      ) : (
+                                        <p className="text-sm font-semibold text-foreground">{event.name}</p>
+                                      )}
                                       {(event.date || (typeof event.year === 'number' && event.year !== 0)) && (
                                         <span className="text-xs text-muted-foreground tabular-nums">
                                           {[
@@ -399,7 +426,7 @@ export default function Timeline() {
                                     </div>
                                   </div>
 
-                                  <div className="flex items-center gap-1 shrink-0">
+                                  {!event._chapter && <div className="flex items-center gap-1 shrink-0">
                                     <button
                                       onClick={e => { e.stopPropagation(); setEditing(event); }}
                                       className="btn btn-ghost btn-icon btn-sm opacity-0 group-hover:opacity-100"
@@ -414,7 +441,7 @@ export default function Timeline() {
                                     >
                                       <Trash2 size={14} />
                                     </button>
-                                  </div>
+                                  </div>}
                                 </div>
 
                                 {/* Content */}

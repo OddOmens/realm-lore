@@ -1,4 +1,4 @@
-import { Children, isValidElement, useEffect, useState } from 'react';
+import { Children, isValidElement, useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useWorldStore } from '../store/useWorldStore';
 import { useAppSettings } from '../store/useAppSettings';
@@ -9,7 +9,7 @@ import {
   Globe, Users, Map, Library, Box, TrendingUp, MapPin, Info,
   PawPrint, Wand2, Dna, Flag, FlaskConical,
   Plus, Layers, Edit2, Zap, Car, Skull, Sparkles, Ghost, 
-  Gamepad2, Rocket, Cloud, Compass, LogOut
+  Gamepad2, Rocket, Cloud, Compass, LogOut, FileText
 } from 'lucide-react';
 
 const ICON_OPTIONS = [
@@ -160,6 +160,7 @@ const TABS = [
   { id: 'general',    label: 'General',    icon: Sliders },
   { id: 'appearance', label: 'Appearance', icon: Eye },
   { id: 'editor',     label: 'Editor',     icon: Keyboard },
+  { id: 'pages',      label: 'Apple Pages', icon: FileText },
   { id: 'data',       label: 'Data',       icon: Database },
   { id: 'about',      label: 'About',      icon: Info },
 ];
@@ -1046,6 +1047,115 @@ function DataTab({ activeWorld, characters, locations, things, lore, factions, c
 
 // ─── Main Settings page ───────────────────────────────────────────────────────
 
+// ─── Apple Pages tab ─────────────────────────────────────────────────────────
+
+const KEYCHAIN_SERVICE = 'realm-lore-pages';
+
+function shortcutScript(origin) {
+  return `#!/bin/zsh
+# Send to Realm Lore: exports the front Apple Pages document as Word
+# and sends it to Realm Lore, which updates the linked book or chapter.
+SERVER="${origin}"
+TOKEN=$(/usr/bin/security find-generic-password -a realm-lore -s ${KEYCHAIN_SERVICE} -w 2>/dev/null) || { echo "No Realm Lore token in the Keychain. See Realm Lore → Settings → Apple Pages."; exit 0; }
+NAME=$(/usr/bin/osascript -e 'tell application "Pages" to get name of front document' 2>/dev/null) || { echo "Open a document in Pages first."; exit 0; }
+NAME=\${NAME%.pages}
+DIR=$(/usr/bin/mktemp -d)
+/usr/bin/osascript - "$DIR/doc.docx" <<'APPLESCRIPT' >/dev/null 2>&1 || { rm -rf "$DIR"; echo "Pages couldn't export the document."; exit 0; }
+on run argv
+  set target to POSIX file (item 1 of argv)
+  tell application "Pages" to export front document to target as Microsoft Word
+end run
+APPLESCRIPT
+/usr/bin/curl -sS --max-time 120 -H "Authorization: Bearer $TOKEN" -H "Accept: text/plain" \\
+  -F "file=@$DIR/doc.docx" --form-string "name=$NAME" "$SERVER/api/pages/sync" || echo "Couldn't reach Realm Lore. Is Tailscale on?"
+rm -rf "$DIR"
+`;
+}
+
+function CopyBox({ text, label, rows = 3 }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* select manually */ }
+  };
+  return (
+    <div className="relative">
+      <textarea readOnly value={text} rows={rows} aria-label={label} onFocus={e => e.target.select()}
+        className="input w-full font-mono text-xs leading-relaxed py-2 pr-20 resize-none" />
+      <button type="button" onClick={copy} className="btn btn-outline btn-sm absolute top-2 right-2">{copied ? 'Copied' : 'Copy'}</button>
+    </div>
+  );
+}
+
+function PagesTab() {
+  const [info, setInfo] = useState(null);
+  const [fresh, setFresh] = useState('');
+  const [busy, setBusy] = useState(false);
+  const origin = window.location.origin;
+
+  const load = useCallback(() => api.pagesToken().then(setInfo).catch(() => setInfo({ exists: false })), []);
+  useEffect(() => { load(); }, [load]);
+
+  const make = async () => {
+    if (info?.exists && !window.confirm('Make a new token? The old one stops working, so the Keychain entry on your Mac needs the new one.')) return;
+    setBusy(true);
+    try { const { token } = await api.pagesNewToken(); setFresh(token); await load(); } finally { setBusy(false); }
+  };
+  const revoke = async () => {
+    if (!window.confirm('Revoke the token? The Shortcut stops working until you make a new one.')) return;
+    await api.pagesRevokeToken();
+    setFresh('');
+    load();
+  };
+
+  const keychainCmd = fresh
+    ? `security add-generic-password -U -a realm-lore -s ${KEYCHAIN_SERVICE} -w '${fresh}'`
+    : '';
+
+  return (
+    <div className="flex flex-col divide-y divide-border">
+      <SectionCard>
+        <SectionHeader title="How it works" description="Write in Apple Pages; Realm Lore keeps track of who and what is in each chapter." />
+        <ol className="list-decimal pl-5 space-y-1.5 text-sm text-muted-foreground">
+          <li>In Pages, run the <span className="text-foreground">Send to Realm Lore</span> Shortcut (set up below), or upload a Word copy with <span className="text-foreground">Update from Pages</span> on a book's page.</li>
+          <li>The first time, Realm Lore asks whether the document is a whole book (split at each “Chapter …” heading) or one chapter.</li>
+          <li>After that, each send updates those chapters. Synced chapters are read-only here; your notes, threads and chapter details stay put.</li>
+          <li>Comments in Pages that start with <span className="font-mono text-foreground">thread:</span> or <span className="font-mono text-foreground">payoff:</span> open and close plot threads.</li>
+        </ol>
+      </SectionCard>
+
+      <SectionCard>
+        <SectionHeader title="1. Shortcut token" description="The Shortcut uses this instead of your password. It can only send documents; it can't read your world." />
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-muted-foreground">
+            {info == null ? 'Checking…' : info.exists ? `A token is set up (made ${new Date(info.createdAt).toLocaleDateString()}).` : 'No token yet.'}
+          </span>
+          <button type="button" onClick={make} disabled={busy} className="btn btn-primary btn-sm">{info?.exists ? 'Make a new token' : 'Make a token'}</button>
+          {info?.exists && <button type="button" onClick={revoke} className="btn btn-ghost btn-sm text-destructive">Revoke</button>}
+        </div>
+        {fresh && (
+          <div className="space-y-2 rounded-lg ring-1 ring-border p-3">
+            <p className="text-sm text-foreground">Paste this into Terminal on your Mac once. It stores the token in your Keychain, where the Shortcut reads it. <span className="text-muted-foreground">It's shown only now.</span></p>
+            <CopyBox text={keychainCmd} label="Keychain command" rows={3} />
+          </div>
+        )}
+      </SectionCard>
+
+      <SectionCard>
+        <SectionHeader title="2. The Shortcut (Mac)" description="Built once in the Shortcuts app." />
+        <ol className="list-decimal pl-5 space-y-1.5 text-sm text-muted-foreground">
+          <li>Open <span className="text-foreground">Shortcuts</span>, make a new shortcut and name it <span className="text-foreground">Send to Realm Lore</span>.</li>
+          <li>Add a <span className="text-foreground">Run Shell Script</span> action (Shell: zsh, Input: none) and paste the script below into it.</li>
+          <li>Add a <span className="text-foreground">Show Notification</span> action and set its text to <span className="text-foreground">Shell Script Result</span>.</li>
+          <li>In the shortcut's details, turn on <span className="text-foreground">Pin in Menu Bar</span> or give it a keyboard shortcut.</li>
+          <li>The first run asks to let Shortcuts control Pages, and in Shortcuts → Settings → Advanced, <span className="text-foreground">Allow Running Scripts</span> must be on.</li>
+        </ol>
+        <CopyBox text={shortcutScript(origin)} label="Shortcut script" rows={10} />
+        <p className="text-xs text-muted-foreground">The Mac needs Tailscale on to reach {origin}.</p>
+      </SectionCard>
+    </div>
+  );
+}
+
 export default function Settings() {
   const [activeTab, setActiveTab] = useState('general');
 
@@ -1114,6 +1224,7 @@ export default function Settings() {
             deleteWorld={deleteWorld}
           />
         )}
+        {activeTab === 'pages' && <PagesTab />}
         {activeTab === 'about' && <AboutTab />}
       </div>
     </div>
