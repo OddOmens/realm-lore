@@ -816,10 +816,10 @@ export function generateCharacterName(race = 'any', options = {}) {
   if (race === 'tabaxi') {
     const first = cap(pick(TABAXI_NATURE)) + ' on the ' + cap(pick(TABAXI_NOUNS));
     if (options.format === 'first') return first;
-    return first + (options.format === 'full' || maybe(0.6) ? ` (Clan ${pick(TOWN_SECOND)})` : '');
+    return first + (options.format === 'full' || maybe(0.6) ? ` (Clan ${pick(ADJECTIVES)}${pick(TOWN_SUFFIXES)})` : '');
   }
   if (race === 'kenku') {
-    return options.format === 'full' ? `${pick(KENKU_SOUNDS)} of the ${pick(TOWN_FIRST)}` : pick(KENKU_SOUNDS);
+    return options.format === 'full' ? `${pick(KENKU_SOUNDS)} of the ${pick(ADJECTIVES)} ${pick(NOUNS)}` : pick(KENKU_SOUNDS);
   }
   if (race === 'goliath') {
     const first = cap(fng.nameByRace('human', { gender }));
